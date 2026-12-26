@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Massage Timer</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px 16px; background: #17211d; color: #f4f1e8; font-family: -apple-system, sans-serif; text-align: center; }
+  main { max-width: 360px; margin: 0 auto; }
+  [hidden] { display: none !important; }
+  button, select { width: 100%; margin-top: 12px; padding: 16px; font: inherit; font-size: 1.1rem; border-radius: 12px; border: 1px solid #d9b77c; background: transparent; color: inherit; }
+  .main { background: #d9b77c; color: #17211d; font-weight: 600; }
+  select:disabled { opacity: 0.5; }
+  #time { font-size: 5rem; margin: 24px 0; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<main>
+  <section id="home">
+    <h1>Home</h1>
+    <button class="main" id="open">Massage Timer</button>
+  </section>
+
+  <section id="timer" hidden>
+    <h1>Massage Timer</h1>
+    <select id="type" aria-label="Massage">
+      <option>Relaxation</option>
+      <option>Aromatherapy</option>
+      <option>Head &amp; shoulder</option>
+      <option>Foot</option>
+      <option>Back</option>
+    </select>
+    <select id="minutes" aria-label="Duration">
+      <option value="5">5 minutes</option>
+      <option value="10" selected>10 minutes</option>
+      <option value="15">15 minutes</option>
+      <option value="20">20 minutes</option>
+    </select>
+    <div id="time" role="timer"></div>
+    <button class="main" id="start"></button>
+    <button id="reset">Reset</button>
+    <button id="back">Home</button>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let left = 0, endAt = 0, ticker = null, audio = null;
+
+function show() {
+  const s = Math.ceil(left / 1000);
+  $("time").textContent = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+  $("start").textContent = ticker ? "Pause" : left === 0 ? "Start again" : "Start";
+  const busy = ticker !== null || (left > 0 && left < $("minutes").value * 60000);
+  $("type").disabled = $("minutes").disabled = busy;
+}
+function stop() { clearInterval(ticker); ticker = null; }
+function reset() { stop(); left = $("minutes").value * 60000; show(); }
+function tick() {
+  if (!ticker) return;
+  left = Math.max(0, endAt - Date.now());
+  if (left === 0) { stop(); alarm(); }
+  show();
+}
+function alarm() {
+  if (!audio) return;
+  for (let i = 0; i < 4; i++) {
+    const tone = audio.createOscillator(), at = audio.currentTime + i * 0.5;
+    tone.frequency.value = 880;
+    tone.connect(audio.destination);
+    tone.start(at);
+    tone.stop(at + 0.3);
+  }
+}
+
+$("start").onclick = () => {
+  if (ticker) { tick(); stop(); }
+  else {
+    // Sound has to be switched on by a tap
+    const Audio = window.AudioContext || window.webkitAudioContext;
+    if (Audio && !audio) audio = new Audio();
+    if (audio) audio.resume();
+    if (left === 0) left = $("minutes").value * 60000;
+    endAt = Date.now() + left;
+    ticker = setInterval(tick, 250);
+  }
+  show();
+};
+$("reset").onclick = reset;
+$("minutes").onchange = reset;
+$("open").onclick = () => { $("home").hidden = true; $("timer").hidden = false; };
+$("back").onclick = () => { $("timer").hidden = true; $("home").hidden = false; };
+document.addEventListener("visibilitychange", tick);
+reset();
+</script>
+</body>
+</html>
