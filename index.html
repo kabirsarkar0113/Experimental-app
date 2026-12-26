@@ -14,6 +14,19 @@
   .main { background: #d9b77c; color: #17211d; font-weight: 600; }
   select:disabled { opacity: 0.5; }
   #time { font-size: 5rem; margin: 24px 0; font-variant-numeric: tabular-nums; }
+  input { width: 100%; margin-top: 12px; padding: 14px; font: inherit; font-size: 1.1rem; border-radius: 12px; border: 1px solid #47594f; background: transparent; color: inherit; color-scheme: dark; }
+  #balance { font-size: 3rem; margin: 8px 0; }
+  .row { display: flex; gap: 12px; }
+  #chart { width: 100%; margin-top: 8px; touch-action: pan-y; }
+  #chart text { fill: #b9c2bc; font-size: 11px; }
+  #msg, #readout { min-height: 1.4em; margin: 8px 0 0; }
+  h2 { font-size: 1rem; margin: 28px 0 0; }
+  ul { list-style: none; padding: 0; text-align: left; }
+  li { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-bottom: 1px solid #33463c; padding: 6px 0; }
+  li button { width: auto; margin: 0; padding: 6px 12px; font-size: 0.9rem; }
+  table { width: 100%; margin-top: 8px; border-collapse: collapse; }
+  td { padding: 4px 0; text-align: left; } td + td { text-align: right; }
+  summary { margin-top: 16px; cursor: pointer; }
 </style>
 </head>
 <body>
@@ -21,6 +34,8 @@
   <section id="home">
     <h1>Home</h1>
     <button class="main" id="open">Massage Timer</button>
+    <button class="main" id="openMoney">Pocket Money</button>
+    <p>Version 2.0.0</p>
   </section>
 
   <section id="timer" hidden>
@@ -42,6 +57,26 @@
     <button class="main" id="start"></button>
     <button id="reset">Reset</button>
     <button id="back">Home</button>
+  </section>
+
+  <section id="money" hidden>
+    <h1>Pocket Money</h1>
+    <div id="balance"></div>
+    <input id="amount" type="number" inputmode="decimal" min="0.01" step="0.01" placeholder="Amount (₹)" aria-label="Amount in rupees">
+    <input id="note" maxlength="40" placeholder="Note (optional)" aria-label="Note">
+    <input id="date" type="date" aria-label="Date">
+    <div class="row">
+      <button class="main" id="add">Add</button>
+      <button id="remove">Remove</button>
+    </div>
+    <p id="msg" role="alert"></p>
+    <h2>Balance over 1 year</h2>
+    <svg id="chart" viewBox="0 0 360 200" role="img" aria-label="Month-end balance for the last 12 months"></svg>
+    <p id="readout" aria-live="polite"></p>
+    <details><summary>Monthly figures</summary><table id="table"></table></details>
+    <h2>History</h2>
+    <ul id="history"></ul>
+    <button id="backMoney">Home</button>
   </section>
 </main>
 <script>
@@ -93,6 +128,112 @@ $("open").onclick = () => { $("home").hidden = true; $("timer").hidden = false; 
 $("back").onclick = () => { $("timer").hidden = true; $("home").hidden = false; };
 document.addEventListener("visibilitychange", tick);
 reset();
+
+// ---------- Pocket money ----------
+const KEY = "pocketMoney.v1";
+let entries = [], storageOk = true;
+try { entries = JSON.parse(localStorage.getItem(KEY)) || []; }
+catch (e) { storageOk = false; }
+
+// Money is stored in paise (whole numbers) to avoid rounding errors
+const rupees = (p) => "₹" + (p / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+const pad = (n) => String(n).padStart(2, "0");
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const total = (list) => list.reduce((sum, e) => sum + e.paise, 0);
+
+// True if the balance never drops below zero on any day
+function valid(list) {
+  const days = {};
+  list.forEach((e) => { days[e.date] = (days[e.date] || 0) + e.paise; });
+  let sum = 0;
+  return Object.keys(days).sort().every((d) => (sum += days[d]) >= 0);
+}
+
+function save(next) {
+  entries = next;
+  try { localStorage.setItem(KEY, JSON.stringify(entries)); storageOk = true; }
+  catch (e) { storageOk = false; }
+  drawMoney();
+}
+
+function change(sign) {
+  const paise = Math.round(Number($("amount").value) * 100);
+  const date = $("date").value;
+  if (!(paise > 0)) return ($("msg").textContent = "Enter an amount above 0.");
+  if (!date || date > today()) return ($("msg").textContent = "Pick today or an earlier date.");
+  const next = [...entries, { id: Date.now(), paise: sign * paise, date, note: $("note").value.trim() }];
+  if (!valid(next)) return ($("msg").textContent = "You don't have that much on that date.");
+  $("msg").textContent = "";
+  $("amount").value = $("note").value = "";
+  save(next);
+}
+
+// Balance at the end of each of the last 12 months
+function months() {
+  const now = new Date(), out = [];
+  for (let i = 11; i >= 0; i--) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const key = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+    out.push({
+      short: d.toLocaleString("en-IN", { month: "narrow" }),
+      long: d.toLocaleString("en-IN", { month: "short", year: "numeric" }),
+      value: total(entries.filter((e) => e.date.slice(0, 7) <= key)),
+    });
+  }
+  return out;
+}
+
+function drawChart(data) {
+  const top = Math.max(10000, ...data.map((m) => m.value));
+  const x = (i) => 56 + i * 26.5;
+  const y = (v) => 170 - (v / top) * 150;
+  let svg = "";
+  [0, top / 2, top].forEach((v) => {
+    svg += `<line x1="56" x2="348" y1="${y(v)}" y2="${y(v)}" stroke="#3b4c43"/>`;
+    svg += `<text x="50" y="${y(v) + 4}" text-anchor="end">${v >= 1e7 ? "₹" + +(v / 1e7).toFixed(1) + "L" : v >= 1e5 ? "₹" + +(v / 1e5).toFixed(1) + "k" : rupees(v)}</text>`;
+  });
+  svg += `<polyline fill="none" stroke="#d9b77c" stroke-width="2" points="${data.map((m, i) => x(i) + "," + y(m.value)).join(" ")}"/>`;
+  data.forEach((m, i) => {
+    svg += `<circle cx="${x(i)}" cy="${y(m.value)}" r="4" fill="#d9b77c" stroke="#17211d" stroke-width="2"/>`;
+    svg += `<text x="${x(i)}" y="190" text-anchor="middle">${m.short}</text>`;
+    svg += `<rect data-i="${i}" x="${x(i) - 13}" y="10" width="26" height="185" fill="transparent"><title>${m.long}: ${rupees(m.value)}</title></rect>`;
+  });
+  $("chart").innerHTML = svg;
+  $("chart").querySelectorAll("rect").forEach((r) => {
+    const m = data[r.dataset.i];
+    r.onpointerenter = r.onclick = () => { $("readout").textContent = `${m.long}: ${rupees(m.value)}`; };
+  });
+}
+
+function drawMoney() {
+  const data = months();
+  $("balance").textContent = rupees(total(entries));
+  drawChart(data);
+  $("readout").textContent = "Tap a month to see its balance.";
+  $("table").replaceChildren(...data.map((m) => {
+    const tr = document.createElement("tr");
+    [m.long, rupees(m.value)].forEach((t) => { tr.insertCell().textContent = t; });
+    return tr;
+  }));
+  $("history").replaceChildren(...[...entries].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id).map((e) => {
+    const li = document.createElement("li"), text = document.createElement("span"), del = document.createElement("button");
+    text.textContent = `${e.date} · ${e.paise > 0 ? "+" : "−"}${rupees(Math.abs(e.paise))}${e.note ? " · " + e.note : ""}`;
+    del.textContent = "Delete";
+    del.onclick = () => {
+      const next = entries.filter((x) => x.id !== e.id);
+      if (!valid(next)) return ($("msg").textContent = "Delete the later spending first.");
+      if (confirm("Delete this entry?")) save(next);
+    };
+    li.append(text, del);
+    return li;
+  }));
+  if (!storageOk) $("msg").textContent = "This browser can't save your data. It will be lost when you close the page.";
+}
+
+$("add").onclick = () => change(1);
+$("remove").onclick = () => change(-1);
+$("openMoney").onclick = () => { $("date").value = $("date").max = today(); $("msg").textContent = ""; drawMoney(); $("home").hidden = true; $("money").hidden = false; };
+$("backMoney").onclick = () => { $("money").hidden = true; $("home").hidden = false; };
 </script>
 </body>
 </html>
