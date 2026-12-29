@@ -89,7 +89,7 @@
   <section id="spend" hidden>
     <h1>Spendings</h1>
     <div id="spentTotal"></div>
-    <p>spent this month · <span id="left"></span> left</p>
+    <p>spent this month</p>
     <input id="spendAmount" type="number" inputmode="decimal" min="0.01" step="0.01" placeholder="Amount (₹)" aria-label="Amount spent in rupees">
     <div id="cats" role="group" aria-label="Category"></div>
     <input id="spendNote" maxlength="40" placeholder="Note (optional)" aria-label="Spending note">
@@ -260,10 +260,20 @@ $("openMoney").onclick = () => { $("date").value = $("date").max = today(); $("m
 $("backMoney").onclick = () => { $("money").hidden = true; $("home").hidden = false; checkUpdate(); };
 
 // ---------- Spendings ----------
-// A spending is a pocket money entry below zero, so both tools share one list
+// Kept in its own list, separate from Pocket Money
+const SPEND_KEY = "spendings.v1";
+let spends = [], spendOk = true;
+try { spends = JSON.parse(localStorage.getItem(SPEND_KEY)) || []; }
+catch (e) { spendOk = false; }
+
+function saveSpends(next) {
+  spends = next;
+  try { localStorage.setItem(SPEND_KEY, JSON.stringify(spends)); spendOk = true; }
+  catch (e) { spendOk = false; }
+  drawSpend();
+}
 const CATS = ["Food", "Travel", "Study", "Fun", "Other"];
 let cat = CATS[0];
-const catOf = (e) => (CATS.includes(e.cat) ? e.cat : "Other"); // money removed in Pocket Money has no category
 
 function pick(c) {
   cat = c;
@@ -279,11 +289,10 @@ pick(cat);
 
 function drawSpend() {
   const month = today().slice(0, 7);
-  const list = entries.filter((e) => e.paise < 0 && e.date.slice(0, 7) === month);
-  $("spentTotal").textContent = rupees(-total(list));
-  $("left").textContent = rupees(total(entries));
+  const list = spends.filter((e) => e.date.slice(0, 7) === month);
+  $("spentTotal").textContent = rupees(total(list));
 
-  const sums = CATS.map((c) => [c, -total(list.filter((e) => catOf(e) === c))])
+  const sums = CATS.map((c) => [c, total(list.filter((e) => e.cat === c))])
     .filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
   $("bars").replaceChildren(...sums.map(([c, v]) => {
     const row = document.createElement("div"), name = document.createElement("span"),
@@ -300,13 +309,13 @@ function drawSpend() {
 
   $("spendList").replaceChildren(...list.sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id).map((e) => {
     const li = document.createElement("li"), text = document.createElement("span"), del = document.createElement("button");
-    text.textContent = `${e.date} · ${catOf(e)} · ${rupees(-e.paise)}${e.note ? " · " + e.note : ""}`;
+    text.textContent = `${e.date} · ${e.cat} · ${rupees(e.paise)}${e.note ? " · " + e.note : ""}`;
     del.textContent = "Delete";
-    del.onclick = () => { if (confirm("Delete this spending?")) { save(entries.filter((x) => x.id !== e.id)); drawSpend(); } };
+    del.onclick = () => { if (confirm("Delete this spending?")) saveSpends(spends.filter((x) => x.id !== e.id)); };
     li.append(text, del);
     return li;
   }));
-  if (!storageOk) $("spendMsg").textContent = "This browser can't save your data. It will be lost when you close the page.";
+  if (!spendOk) $("spendMsg").textContent = "This browser can't save your data. It will be lost when you close the page.";
 }
 
 $("addSpend").onclick = () => {
@@ -314,12 +323,10 @@ $("addSpend").onclick = () => {
   const date = $("spendDate").value;
   if (!(paise > 0)) return ($("spendMsg").textContent = "Enter an amount above 0.");
   if (!date || date > today()) return ($("spendMsg").textContent = "Pick today or an earlier date.");
-  const next = [...entries, { id: Date.now(), paise: -paise, date, cat, note: $("spendNote").value.trim() }];
-  if (!valid(next)) return ($("spendMsg").textContent = "Not enough pocket money on that date. Add money in Pocket Money first.");
   $("spendMsg").textContent = date.slice(0, 7) === today().slice(0, 7) ? "Saved." : "Saved to an earlier month.";
+  const note = $("spendNote").value.trim();
   $("spendAmount").value = $("spendNote").value = "";
-  save(next);
-  drawSpend();
+  saveSpends([...spends, { id: Date.now(), paise, date, cat, note }]);
 };
 $("openSpend").onclick = () => { $("spendDate").value = $("spendDate").max = today(); $("spendMsg").textContent = ""; drawSpend(); $("home").hidden = true; $("spend").hidden = false; };
 $("backSpend").onclick = () => { $("spend").hidden = true; $("home").hidden = false; checkUpdate(); };
