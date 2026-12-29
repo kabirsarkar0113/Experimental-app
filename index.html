@@ -27,6 +27,12 @@
   table { width: 100%; margin-top: 8px; border-collapse: collapse; }
   td { padding: 4px 0; text-align: left; } td + td { text-align: right; }
   summary { margin-top: 16px; cursor: pointer; }
+  #cats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+  #cats button { margin: 0; padding: 12px 4px; font-size: 1rem; }
+  #cats button[aria-pressed="true"] { background: #d9b77c; color: #17211d; font-weight: 600; }
+  #spentTotal { font-size: 3rem; margin: 8px 0 0; }
+  .bar { display: grid; grid-template-columns: 4em 1fr auto; gap: 8px; align-items: center; margin-top: 10px; text-align: left; }
+  .bar div { height: 12px; border-radius: 6px; background: #d9b77c; }
 </style>
 </head>
 <body>
@@ -35,6 +41,7 @@
     <h1>Home</h1>
     <button class="main" id="open">Massage Timer</button>
     <button class="main" id="openMoney">Pocket Money</button>
+    <button class="main" id="openSpend">Spendings</button>
     <p id="version"></p>
   </section>
 
@@ -77,6 +84,23 @@
     <h2>History</h2>
     <ul id="history"></ul>
     <button id="backMoney">Home</button>
+  </section>
+
+  <section id="spend" hidden>
+    <h1>Spendings</h1>
+    <div id="spentTotal"></div>
+    <p>spent this month · <span id="left"></span> left</p>
+    <input id="spendAmount" type="number" inputmode="decimal" min="0.01" step="0.01" placeholder="Amount (₹)" aria-label="Amount spent in rupees">
+    <div id="cats" role="group" aria-label="Category"></div>
+    <input id="spendNote" maxlength="40" placeholder="Note (optional)" aria-label="Spending note">
+    <input id="spendDate" type="date" aria-label="Spending date">
+    <button class="main" id="addSpend">Add spending</button>
+    <p id="spendMsg" role="alert"></p>
+    <h2>This month by category</h2>
+    <div id="bars"></div>
+    <h2>This month's spendings</h2>
+    <ul id="spendList"></ul>
+    <button id="backSpend">Home</button>
   </section>
 </main>
 <script>
@@ -234,6 +258,71 @@ $("add").onclick = () => change(1);
 $("remove").onclick = () => change(-1);
 $("openMoney").onclick = () => { $("date").value = $("date").max = today(); $("msg").textContent = ""; drawMoney(); $("home").hidden = true; $("money").hidden = false; };
 $("backMoney").onclick = () => { $("money").hidden = true; $("home").hidden = false; checkUpdate(); };
+
+// ---------- Spendings ----------
+// A spending is a pocket money entry below zero, so both tools share one list
+const CATS = ["Food", "Travel", "Study", "Fun", "Other"];
+let cat = CATS[0];
+const catOf = (e) => (CATS.includes(e.cat) ? e.cat : "Other"); // money removed in Pocket Money has no category
+
+function pick(c) {
+  cat = c;
+  [...$("cats").children].forEach((b) => b.setAttribute("aria-pressed", b.textContent === c));
+}
+$("cats").replaceChildren(...CATS.map((c) => {
+  const b = document.createElement("button");
+  b.textContent = c;
+  b.onclick = () => pick(c);
+  return b;
+}));
+pick(cat);
+
+function drawSpend() {
+  const month = today().slice(0, 7);
+  const list = entries.filter((e) => e.paise < 0 && e.date.slice(0, 7) === month);
+  $("spentTotal").textContent = rupees(-total(list));
+  $("left").textContent = rupees(total(entries));
+
+  const sums = CATS.map((c) => [c, -total(list.filter((e) => catOf(e) === c))])
+    .filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+  $("bars").replaceChildren(...sums.map(([c, v]) => {
+    const row = document.createElement("div"), name = document.createElement("span"),
+      track = document.createElement("span"), bar = document.createElement("div"), amount = document.createElement("span");
+    row.className = "bar";
+    name.textContent = c;
+    bar.style.width = (v / sums[0][1]) * 100 + "%";
+    amount.textContent = rupees(v);
+    track.append(bar);
+    row.append(name, track, amount);
+    return row;
+  }));
+  if (!sums.length) $("bars").textContent = "Nothing spent this month.";
+
+  $("spendList").replaceChildren(...list.sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id).map((e) => {
+    const li = document.createElement("li"), text = document.createElement("span"), del = document.createElement("button");
+    text.textContent = `${e.date} · ${catOf(e)} · ${rupees(-e.paise)}${e.note ? " · " + e.note : ""}`;
+    del.textContent = "Delete";
+    del.onclick = () => { if (confirm("Delete this spending?")) { save(entries.filter((x) => x.id !== e.id)); drawSpend(); } };
+    li.append(text, del);
+    return li;
+  }));
+  if (!storageOk) $("spendMsg").textContent = "This browser can't save your data. It will be lost when you close the page.";
+}
+
+$("addSpend").onclick = () => {
+  const paise = Math.round(Number($("spendAmount").value) * 100);
+  const date = $("spendDate").value;
+  if (!(paise > 0)) return ($("spendMsg").textContent = "Enter an amount above 0.");
+  if (!date || date > today()) return ($("spendMsg").textContent = "Pick today or an earlier date.");
+  const next = [...entries, { id: Date.now(), paise: -paise, date, cat, note: $("spendNote").value.trim() }];
+  if (!valid(next)) return ($("spendMsg").textContent = "Not enough pocket money on that date. Add money in Pocket Money first.");
+  $("spendMsg").textContent = date.slice(0, 7) === today().slice(0, 7) ? "Saved." : "Saved to an earlier month.";
+  $("spendAmount").value = $("spendNote").value = "";
+  save(next);
+  drawSpend();
+};
+$("openSpend").onclick = () => { $("spendDate").value = $("spendDate").max = today(); $("spendMsg").textContent = ""; drawSpend(); $("home").hidden = true; $("spend").hidden = false; };
+$("backSpend").onclick = () => { $("spend").hidden = true; $("home").hidden = false; checkUpdate(); };
 
 // ---------- Self-update ----------
 // When the copy of the app now running was last changed on the server
