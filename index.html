@@ -35,7 +35,7 @@
     <h1>Home</h1>
     <button class="main" id="open">Massage Timer</button>
     <button class="main" id="openMoney">Pocket Money</button>
-    <p>Version 2.0.0</p>
+    <p id="version"></p>
   </section>
 
   <section id="timer" hidden>
@@ -125,7 +125,7 @@ $("start").onclick = () => {
 $("reset").onclick = reset;
 $("minutes").onchange = reset;
 $("open").onclick = () => { $("home").hidden = true; $("timer").hidden = false; };
-$("back").onclick = () => { $("timer").hidden = true; $("home").hidden = false; };
+$("back").onclick = () => { $("timer").hidden = true; $("home").hidden = false; checkUpdate(); };
 document.addEventListener("visibilitychange", tick);
 reset();
 
@@ -233,7 +233,28 @@ function drawMoney() {
 $("add").onclick = () => change(1);
 $("remove").onclick = () => change(-1);
 $("openMoney").onclick = () => { $("date").value = $("date").max = today(); $("msg").textContent = ""; drawMoney(); $("home").hidden = true; $("money").hidden = false; };
-$("backMoney").onclick = () => { $("money").hidden = true; $("home").hidden = false; };
+$("backMoney").onclick = () => { $("money").hidden = true; $("home").hidden = false; checkUpdate(); };
+
+// ---------- Self-update ----------
+// When the copy of the app now running was last changed on the server
+const loaded = Date.parse(document.lastModified);
+$("version").textContent = "Updated " + new Date(loaded).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+
+async function checkUpdate() {
+  try {
+    // Ask the server only for the date of its latest copy
+    const res = await fetch(location.pathname + "?t=" + Date.now(), { method: "HEAD", cache: "no-store" });
+    const latest = Date.parse(res.headers.get("last-modified"));
+    if (!res.ok || !(latest > loaded)) return;
+    // Already tried this update: don't reload again and again
+    if (new URLSearchParams(location.search).get("v") === String(latest)) return;
+    // Only reload on the Home screen, with no timer running
+    if ($("home").hidden || ticker) return;
+    location.replace(location.pathname + "?v=" + latest);
+  } catch (e) { /* offline: keep using this version */ }
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) checkUpdate(); });
+checkUpdate();
 </script>
 </body>
 </html>
