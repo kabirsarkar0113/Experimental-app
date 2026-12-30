@@ -27,16 +27,18 @@
   table { width: 100%; margin-top: 8px; border-collapse: collapse; }
   td { padding: 4px 0; text-align: left; } td + td { text-align: right; }
   summary { margin-top: 16px; cursor: pointer; }
-  #cats h3, #shops { grid-column: 1 / -1; }
-  #cats h3 { margin: 8px 0 0; font-size: 0.9rem; text-align: left; opacity: 0.8; }
-  #cats, #shops { display: grid; gap: 8px; }
-  #cats { grid-template-columns: repeat(2, 1fr); margin-top: 12px; }
-  #shops { grid-template-columns: repeat(3, 1fr); }
-  #shops[hidden] { display: none; }
-  #cats button, #shops button, #otherCat { margin: 0; padding: 12px 4px; font-size: 1rem; }
-  #otherCat { margin-top: 16px; }
-  #cats button[aria-pressed="true"], #shops button[aria-pressed="true"], #otherCat[aria-pressed="true"] { background: #d9b77c; color: #17211d; font-weight: 600; }
   #spentTotal { font-size: 3rem; margin: 8px 0 0; }
+  .alert { margin-top: 12px; padding: 12px; border-radius: 12px; font-weight: 600; }
+  .alert.near { background: #f2b134; color: #17211d; }
+  .alert.over { background: #c0392b; color: #fff; }
+  .bud { margin-top: 10px; text-align: left; }
+  .bud progress { width: 100%; height: 12px; accent-color: #d9b77c; }
+  #pie { width: 200px; height: 200px; margin: 12px auto; border-radius: 50%; }
+  #legend div { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+  #legend i { width: 14px; height: 14px; border-radius: 4px; flex: none; }
+  #legend span { flex: 1; text-align: left; }
+  #trend { width: 100%; height: auto; }
+  #trend text { fill: currentColor; font-size: 11px; }
   .bar { display: grid; grid-template-columns: 8em 1fr auto; gap: 8px; align-items: center; margin-top: 10px; text-align: left; }
   .bar div { height: 12px; border-radius: 6px; background: #d9b77c; }
 </style>
@@ -96,16 +98,21 @@
     <h1>Spendings</h1>
     <div id="spentTotal"></div>
     <p>spent this month</p>
+    <div id="alerts" aria-live="polite"></div>
     <input id="spendAmount" type="number" inputmode="decimal" min="0.01" step="0.01" placeholder="Amount (₹)" aria-label="Amount spent in rupees">
-    <div id="cats" role="group" aria-label="Category"></div>
-    <button id="otherCat" aria-pressed="false">Other</button>
+    <select id="cat" aria-label="Category"></select>
     <input id="spendOther" maxlength="40" placeholder="What was it for?" aria-label="Describe the other expense" hidden>
-    <input id="spendNote" maxlength="40" placeholder="Note (optional)" aria-label="Spending note">
     <input id="spendDate" type="date" aria-label="Spending date">
     <button class="main" id="addSpend">Add spending</button>
     <p id="spendMsg" role="alert"></p>
+    <h2>Budgets</h2>
+    <div id="budgets"></div>
+    <details><summary>Set monthly budgets (₹)</summary><div id="budgetInputs"></div></details>
     <h2>This month by category</h2>
-    <div id="bars"></div>
+    <div id="pie" role="img"></div>
+    <div id="legend"></div>
+    <h2>Month over month</h2>
+    <svg id="trend" viewBox="0 0 320 170" role="img"></svg>
     <h2>This month's spendings</h2>
     <ul id="spendList"></ul>
     <button id="backSpend">Home</button>
@@ -280,66 +287,116 @@ function saveSpends(next) {
   catch (e) { spendOk = false; }
   drawSpend();
 }
-const GROUPS = [
-  ["Usual", ["Monthly groceries", "Eggs", "God sweets", "Fruits"]],
-  ["Food and shopping", ["Fish", "Market", "Shopping"]],
-  ["Home", ["Rent", "Electricity bill", "Water bill", "Gas", "Ironing", "Electrician", "AquaGuard", "Streaming"]],
-  ["Travel and study", ["Petrol", "Driver", "School bus", "Teachers / tutors"]],
-  ["Health and puja", ["Medicines", "Temple", "Puja", "Cash"]],
-];
-const SHOPS = ["Amazon", "Blinkit", "BigBasket"];
-let cat = "", shop = "";
+const COLORS = { Food: "#f2b134", Travel: "#4aa3df", Utilities: "#9b7ede", Health: "#e8655a",
+  Education: "#4cc38a", Leisure: "#ef7fb0", Services: "#3fc1c0", Other: "#b0b8b4" };
+$("cat").append(new Option("Choose category", ""), ...Object.keys(COLORS).map((c) => new Option(c)));
+$("cat").onchange = () => { $("spendOther").hidden = $("cat").value !== "Other"; $("spendMsg").textContent = ""; };
 
-function press(buttons, chosen) {
-  buttons.forEach((b) => b.setAttribute("aria-pressed", b.textContent === chosen));
-}
-function pick(c) {
-  cat = c; shop = "";
-  press([...$("cats").querySelectorAll("button:not(#shops button)"), $("otherCat")], c);
-  press([...$("shops").children], shop);
-  $("shops").hidden = c !== "Shopping";
-  $("spendOther").hidden = c !== "Other";
-  if (c) $("spendMsg").textContent = "";
-}
-function button(text, onclick) {
-  const b = document.createElement("button");
-  b.textContent = text;
-  b.setAttribute("aria-pressed", "false");
-  b.onclick = onclick;
-  return b;
-}
-const shopRow = document.createElement("div");
-shopRow.id = "shops";
-shopRow.hidden = true;
-shopRow.append(...SHOPS.map((n) => button(n, () => { shop = n; press([...shopRow.children], n); })));
-$("cats").replaceChildren(...GROUPS.flatMap(([title, names]) => {
-  const h = document.createElement("h3");
-  h.textContent = title;
-  const items = [h, ...names.map((n) => button(n, () => pick(n)))];
-  if (names.includes("Shopping")) items.push(shopRow);
-  return items;
+// Names saved by earlier versions, so old entries count in today's categories
+const OLD = {
+  "Monthly groceries": "Food", Eggs: "Food", "God sweets": "Food", Fruits: "Food", Fish: "Food", Market: "Food",
+  Shopping: "Leisure", Fun: "Leisure", Streaming: "Leisure",
+  Rent: "Utilities", "Electricity bill": "Utilities", "Water bill": "Utilities", Gas: "Utilities",
+  Ironing: "Services", Electrician: "Services", AquaGuard: "Services", Temple: "Services", Puja: "Services",
+  Petrol: "Travel", Driver: "Travel", "School bus": "Travel",
+  Study: "Education", "Teachers / tutors": "Education", Medicines: "Health",
+};
+const groupOf = (c) => COLORS[c] ? c : OLD[c] || "Other";
+const spentIn = (list, c) => total(list.filter((e) => groupOf(e.cat) === c));
+
+const BUDGET_KEY = "spendBudgets.v1";
+let budgets = {}; // category -> paise
+try { budgets = JSON.parse(localStorage.getItem(BUDGET_KEY)) || {}; } catch (e) {}
+$("budgetInputs").replaceChildren(...Object.keys(COLORS).map((c) => {
+  const input = document.createElement("input");
+  Object.assign(input, { type: "number", inputMode: "decimal", min: "0", placeholder: c + " budget", ariaLabel: c + " monthly budget" });
+  if (budgets[c]) input.value = budgets[c] / 100;
+  input.onchange = () => {
+    const paise = Math.round(Number(input.value) * 100);
+    if (paise > 0) budgets[c] = paise; else delete budgets[c];
+    try { localStorage.setItem(BUDGET_KEY, JSON.stringify(budgets)); } catch (e) { spendOk = false; }
+    drawSpend();
+  };
+  return input;
 }));
-$("otherCat").onclick = () => { pick("Other"); $("spendOther").focus(); };
+
+// Warns from 80% of a category's budget, and again once it is crossed
+function drawBudgets(list) {
+  const alerts = [];
+  const rows = Object.keys(COLORS).filter((c) => budgets[c]).map((c) => {
+    const spent = spentIn(list, c), limit = budgets[c], used = spent / limit;
+    if (used >= 0.8) {
+      const p = document.createElement("p");
+      p.className = "alert " + (used > 1 ? "over" : "near");
+      p.textContent = used > 1 ? `${c}: budget crossed by ${rupees(spent - limit)}`
+        : used === 1 ? `${c}: whole budget used`
+        : `${c}: near budget, ${rupees(limit - spent)} left`;
+      alerts.push(p);
+    }
+    const row = document.createElement("div"), text = document.createElement("span"), bar = document.createElement("progress");
+    row.className = "bud";
+    text.textContent = `${c}: ${rupees(spent)} of ${rupees(limit)} (${Math.floor(used * 100)}%)`;
+    Object.assign(bar, { max: limit, value: Math.min(spent, limit), ariaLabel: c + " budget used" });
+    row.append(text, bar);
+    return row;
+  });
+  $("alerts").replaceChildren(...alerts);
+  $("budgets").replaceChildren(...rows);
+  if (!rows.length) $("budgets").textContent = "No budgets set yet.";
+}
+
+function drawPie(list) {
+  const sum = total(list);
+  let from = 0;
+  const parts = Object.keys(COLORS)
+    .map((c) => [c, spentIn(list, c), COLORS[c]])
+    .filter(([, v]) => v > 0)
+    .sort((a, b) => b[1] - a[1]);
+  const slices = parts.map(([, v, color]) => {
+    const start = from;
+    from += (v / sum) * 100;
+    return `${color} ${start}% ${from}%`;
+  });
+  $("pie").hidden = !sum;
+  $("pie").style.background = `conic-gradient(${slices.join(",")})`;
+  $("pie").setAttribute("aria-label", "Pie chart of this month's spending by category");
+  $("legend").replaceChildren(...parts.map(([c, v, color]) => {
+    const row = document.createElement("div"), dot = document.createElement("i"),
+      name = document.createElement("span"), value = document.createElement("b");
+    dot.style.background = color;
+    name.textContent = `${c} · ${rupees(v)}`;
+    value.textContent = Math.round((v / sum) * 100) + "%";
+    row.append(dot, name, value);
+    return row;
+  }));
+  if (!sum) $("legend").textContent = "Nothing spent this month.";
+}
+
+// Totals for the last 6 months, as a line
+function drawTrend() {
+  const [y, m] = today().split("-").map(Number);
+  const months = [5, 4, 3, 2, 1, 0].map((back) => {
+    const d = new Date(y, m - 1 - back, 1);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    return [d.toLocaleDateString("en-IN", { month: "short" }), total(spends.filter((e) => e.date.slice(0, 7) === key))];
+  });
+  const max = Math.max(...months.map(([, v]) => v), 1);
+  const pts = months.map(([name, v], i) => [30 + i * 52, 135 - (v / max) * 110, name, v]);
+  $("trend").innerHTML = `<polyline fill="none" stroke="#d9b77c" stroke-width="3" points="${pts.map((p) => p[0] + "," + p[1]).join(" ")}"/>` +
+    pts.map(([x, py, name, v]) => `<circle cx="${x}" cy="${py}" r="4" fill="#d9b77c"/>` +
+      `<text x="${x}" y="${py - 9}" text-anchor="middle">${rupees(v).replace(/\.00$/, "")}</text>` +
+      `<text x="${x}" y="160" text-anchor="middle">${name}</text>`).join("");
+  $("trend").setAttribute("aria-label", "Monthly totals: " + months.map(([n, v]) => `${n} ${rupees(v)}`).join(", "));
+}
 
 function drawSpend() {
   const month = today().slice(0, 7);
   const list = spends.filter((e) => e.date.slice(0, 7) === month);
   $("spentTotal").textContent = rupees(total(list));
 
-  const sums = [...new Set(list.map((e) => e.cat))].map((c) => [c, total(list.filter((e) => e.cat === c))])
-    .filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
-  $("bars").replaceChildren(...sums.map(([c, v]) => {
-    const row = document.createElement("div"), name = document.createElement("span"),
-      track = document.createElement("span"), bar = document.createElement("div"), amount = document.createElement("span");
-    row.className = "bar";
-    name.textContent = c;
-    bar.style.width = (v / sums[0][1]) * 100 + "%";
-    amount.textContent = rupees(v);
-    track.append(bar);
-    row.append(name, track, amount);
-    return row;
-  }));
-  if (!sums.length) $("bars").textContent = "Nothing spent this month.";
+  drawBudgets(list);
+  drawPie(list);
+  drawTrend();
 
   $("spendList").replaceChildren(...list.sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id).map((e) => {
     const li = document.createElement("li"), text = document.createElement("span"), del = document.createElement("button");
@@ -357,14 +414,16 @@ $("addSpend").onclick = () => {
   const date = $("spendDate").value;
   if (!(paise > 0)) return ($("spendMsg").textContent = "Enter an amount above 0.");
   if (!date || date > today()) return ($("spendMsg").textContent = "Pick today or an earlier date.");
+  const cat = $("cat").value;
   if (!cat) return ($("spendMsg").textContent = "Pick a category.");
   const what = $("spendOther").value.trim();
   if (cat === "Other" && !what) return ($("spendMsg").textContent = "Type what it was for.");
   $("spendMsg").textContent = date.slice(0, 7) === today().slice(0, 7) ? "Saved." : "Saved to an earlier month.";
-  const note = [cat === "Other" ? what : "", $("spendNote").value.trim()].filter(Boolean).join(" · ");
-  $("spendAmount").value = $("spendNote").value = $("spendOther").value = "";
-  saveSpends([...spends, { id: Date.now(), paise, date, cat, shop, note }]);
-  pick("");
+  const note = cat === "Other" ? what : "";
+  $("spendAmount").value = $("spendOther").value = "";
+  saveSpends([...spends, { id: Date.now(), paise, date, cat, note }]);
+  $("cat").value = "";
+  $("spendOther").hidden = true;
 };
 $("openSpend").onclick = () => { $("spendDate").value = $("spendDate").max = today(); $("spendMsg").textContent = ""; drawSpend(); $("home").hidden = true; $("spend").hidden = false; };
 $("backSpend").onclick = () => { $("spend").hidden = true; $("home").hidden = false; checkUpdate(); };
